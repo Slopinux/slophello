@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 env:
-  SDK: 9a9de1cbe9236c1d91c7ca39d5590c6d886f88aa
+  SDK: 450b1d0a8bbcf24770a6407e2d82a9b0023a8509
 jobs:
   test:
     runs-on: ubuntu-24.04
@@ -33,11 +33,19 @@ jobs:
         run: |
           install -m644 slophello.c build/sdk/slophello/slophello.c
           make -C build/sdk -j4 audit-slophello slophello-test
+      - name: Test release with disposable package and repository keys
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal
+          RUSTUP_TOOLCHAIN=1.96.0 make -C build/sdk -j4 "$PWD/build/sdk/build/.audit-spam"
+          version=1.0.1
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then version="${GITHUB_REF_NAME#v}"; fi
+          python3 -B test_release.py build/sdk "$version"
+          python3 prepare.py "$version"
       - if: github.ref_type == 'tag'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: binary
-          path: build/sdk/build/bin/slophello
+          name: inputs
+          path: build/input/
           if-no-files-found: error
           retention-days: 1
   release:
@@ -60,25 +68,13 @@ jobs:
           RUSTUP_TOOLCHAIN=1.96.0 make -j4 "$PWD/build/.audit-spam"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: binary
+          name: inputs
           path: build/input
-      - name: Prepare package
+      - name: Restore executable permission lost in artifact transport
         run: |
-          install -Dm755 build/input/slophello build/tree/payload/bin/slophello
-          cat > build/tree/package.toml <<EOF
-          [package]
-          name = "slophello"
-          version = "${GITHUB_REF_NAME#v}"
-          description = "The first Slopinux program"
-          license = "MIT"
-          maintainer = "Slopinux"
-          architecture = ["x86_64"]
-          [dependencies]
-          runtime = []
-          build = []
-          optional = []
-          EOF
-      - name: Sign only the prepared package
+          chmod 755 build/input/tree/payload/bin/slophello
+          mkdir build/release
+      - name: Sign prepared inputs without executing the recipe
         env:
           KEY_B64: ${{ secrets.SLOPHELLO_KEY_B64 }}
         run: |
@@ -87,11 +83,17 @@ jobs:
           trap 'rm -f "$key"' EXIT
           printf %s "$KEY_B64" | base64 -d > "$key"
           unset KEY_B64
-          build/bin/spam package "$PWD/build/tree" --sign-key "$key" --output "$PWD/build"
-      - name: Publish signed asset
+          build/bin/spam package "$PWD/build/input/tree" --sign-key "$key" --output "$PWD/build/release"
+          build/bin/spam package "$PWD/build/input/recipe" --recipe --sign-key "$key" --output "$PWD/build/release"
+      - name: Publish signed pair and source archive
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          asset="build/slophello-${GITHUB_REF_NAME#v}-x86_64.slpkg"
-          gh release create "$GITHUB_REF_NAME" "$asset" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --title "slophello $GITHUB_REF_NAME" --notes "SPAM dev, x86_64. $(sha256sum "$asset")"
+          name="slophello-${GITHUB_REF_NAME#v}"
+          cp "build/input/recipe/sources/$name.tar.gz" build/release/
+          cd build/release
+          assets=("$name-x86_64.slpkg" *.slrecipe "$name.tar.gz")
+          [[ ${#assets[@]} == 3 ]]
+          sha256sum "${assets[@]}" > ../checksums
+          gh release create "$GITHUB_REF_NAME" "${assets[@]}" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "slophello $GITHUB_REF_NAME" --notes-file ../checksums
