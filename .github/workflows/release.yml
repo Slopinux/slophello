@@ -1,0 +1,97 @@
+name: Build and release to dev
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+permissions:
+  contents: read
+env:
+  SDK: 9a9de1cbe9236c1d91c7ca39d5590c6d886f88aa
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - if: github.ref_type == 'tag'
+        name: Require a version tag on main
+        run: |
+          component='(0|[1-9][0-9]{0,8})'
+          [[ "$GITHUB_REF_NAME" =~ ^v$component\.$component\.$component$ ]]
+          git merge-base --is-ancestor HEAD origin/main
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Slopinux/slopinux
+          ref: ${{ env.SDK }}
+          path: build/sdk
+          persist-credentials: false
+      - name: Build, audit ELF and test banner and exit codes
+        run: |
+          install -m644 slophello.c build/sdk/slophello/slophello.c
+          make -C build/sdk -j4 audit-slophello slophello-test
+      - if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: binary
+          path: build/sdk/build/bin/slophello
+          if-no-files-found: error
+          retention-days: 1
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'Slopinux/slophello'
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: dev
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Slopinux/slopinux
+          ref: ${{ env.SDK }}
+          persist-credentials: false
+      - name: Build trusted SPAM tooling
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal
+          RUSTUP_TOOLCHAIN=1.96.0 make -j4 "$PWD/build/.audit-spam"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: binary
+          path: build/input
+      - name: Prepare package
+        run: |
+          install -Dm755 build/input/slophello build/tree/payload/bin/slophello
+          cat > build/tree/package.toml <<EOF
+          [package]
+          name = "slophello"
+          version = "${GITHUB_REF_NAME#v}"
+          description = "The first Slopinux program"
+          license = "MIT"
+          maintainer = "Slopinux"
+          architecture = ["x86_64"]
+          [dependencies]
+          runtime = []
+          build = []
+          optional = []
+          EOF
+      - name: Sign only the prepared package
+        env:
+          KEY_B64: ${{ secrets.SLOPHELLO_KEY_B64 }}
+        run: |
+          umask 077
+          key=$(mktemp "$HOME/.slophello.XXXXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf %s "$KEY_B64" | base64 -d > "$key"
+          unset KEY_B64
+          build/bin/spam package "$PWD/build/tree" --sign-key "$key" --output "$PWD/build"
+      - name: Publish signed asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          asset="build/slophello-${GITHUB_REF_NAME#v}-x86_64.slpkg"
+          gh release create "$GITHUB_REF_NAME" "$asset" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "slophello $GITHUB_REF_NAME" --notes "SPAM dev, x86_64. $(sha256sum "$asset")"
