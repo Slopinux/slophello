@@ -8,17 +8,24 @@ Extracted from `Slopinux/slopinux:slophello` with its original history.
 
 ```sh
 git clone https://github.com/Slopinux/slopinux.git build/sdk
-git -C build/sdk checkout 9a9de1cbe9236c1d91c7ca39d5590c6d886f88aa
+git -C build/sdk checkout 450b1d0a8bbcf24770a6407e2d82a9b0023a8509
 install -m644 slophello.c build/sdk/slophello/slophello.c
 make -C build/sdk audit-slophello slophello-test
+make -C build/sdk "$PWD/build/sdk/build/.audit-spam"
+python3 -B test_release.py build/sdk 1.0.1
 ```
 
 ## Release
 
 Push a new `vMAJOR.MINOR.PATCH` tag on a reviewed `main` commit. CI checks the
-ELF, banner and exit codes. A separate runner signs the tested binary using
-the `dev` environment's package key and attaches the `.slpkg` to a GitHub
-Release. The SPAM publisher independently imports signed releases into `dev`.
+ELF, banner and exit codes. It packages the binary and recipe twice with
+disposable keys, publishes them locally, fetches the recipe and verifies a
+binary installation. A separate runner signs both inputs with the `dev`
+environment's package key. GitHub Release includes the `.slpkg`, the
+digest-named `.slrecipe` and the same source tarball embedded in the recipe.
+Before tagging, ensure the independent `dev` publisher supports paired
+imports and clients can resolve `slopcc` (including its headers and libraries).
+The SDK pin currently refers to Slopinux/slopinux#434 pending review.
 Never reuse a tag or upload repository keys to Actions.
 
 ```sh
