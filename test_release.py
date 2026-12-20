@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import tarfile
 
 from prepare import prepare
 
@@ -25,6 +26,12 @@ with tempfile.TemporaryDirectory(dir="build") as tmp:
     for label in ("first", "second"):
         out = d / label
         prepare(version, sdk, out)
+        name = f"slophello-{version}"
+        with tarfile.open(out / "recipe/sources" / f"{name}.tar.gz") as tar:
+            assert tar.getnames() == [name, f"{name}/LICENSE", f"{name}/slophello.c"]
+            assert tar.getmembers()[0].isdir()
+            for path in ("LICENSE", "slophello.c"):
+                assert tar.extractfile(f"{name}/{path}").read() == Path(path).read_bytes()
         opts = ["--output", out, "--sign-key", key]
         binary = Path(spam("package", out / "tree", *opts)["package"])
         recipe = Path(spam("package", out / "recipe", "--recipe", *opts)["recipe"])

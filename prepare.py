@@ -23,6 +23,10 @@ def prepare(version, sdk, out):
     src = recipe / "sources" / f"{name}.tar.gz"
     with src.open("xb") as file, gzip.GzipFile(filename="", fileobj=file, mode="wb", mtime=0) as gz:
         with tarfile.open(fileobj=gz, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+            directory = tarfile.TarInfo(name)
+            directory.type = tarfile.DIRTYPE
+            directory.mode = 0o755
+            tar.addfile(directory)
             for path in ("LICENSE", "slophello.c"):
                 data = Path(path).read_bytes()
                 member = tarfile.TarInfo(f"{name}/{path}")
