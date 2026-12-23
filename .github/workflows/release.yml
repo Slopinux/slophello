@@ -8,32 +8,70 @@ permissions:
   contents: read
 env:
   SDK: 450b1d0a8bbcf24770a6407e2d82a9b0023a8509
+  # The Arch Linux Archive date of the SDK's own CI: GCC 16.2.1, binutils 2.47.
+  ARCH_SNAPSHOT: "2026/12/05"
 jobs:
+  # Builds what is released, in the container and with the compiler of the SDK's own CI.
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
+    container:
+      image: archlinux:base-20261129.0.632636
+      options: --init
+    defaults:
+      run:
+        shell: bash
     steps:
+      - name: Install the build tools
+        run: |
+          set -euo pipefail
+          echo "Server = https://archive.archlinux.org/repos/${ARCH_SNAPSHOT}/\$repo/os/\$arch" \
+              > /etc/pacman.d/mirrorlist
+          pacman-key --init
+          # -uu also downgrades: every package ends up at the snapshot's version.
+          pacman -Syy --noconfirm --needed archlinux-keyring
+          pacman -Suu --noconfirm --needed gcc binutils make python git diffutils grep sed \
+              gawk findutils coreutils rustup
+          pacman -Q gcc binutils make python rustup
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
           fetch-depth: 0
-      - if: github.ref_type == 'tag'
-        name: Require a version tag on main
-        run: |
-          component='(0|[1-9][0-9]{0,8})'
-          [[ "$GITHUB_REF_NAME" =~ ^v$component\.$component\.$component$ ]]
-          git merge-base --is-ancestor HEAD origin/main
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: Slopinux/slopinux
           ref: ${{ env.SDK }}
           path: build/sdk
           persist-credentials: false
+      # spam package refuses to run as root, and git and SPAM do not trust the shared
+      # workspace, so an ordinary user builds in a copy below its home.
+      - name: Copy the checkout to the home of an ordinary user
+        run: |
+          useradd -m -U slop
+          cp -a "$GITHUB_WORKSPACE" /home/slop/slophello
+          chown -R slop:slop /home/slop/slophello
+      - if: github.ref_type == 'tag'
+        name: Require a version tag on main
+        working-directory: /home/slop/slophello
+        shell: runuser -u slop -- env HOME=/home/slop bash -euo pipefail {0}
+        run: |
+          component='(0|[1-9][0-9]{0,8})'
+          [[ "$GITHUB_REF_NAME" =~ ^v$component\.$component\.$component$ ]]
+          git merge-base --is-ancestor HEAD origin/main
+      - name: Require the container and snapshot of the SDK's CI
+        working-directory: /home/slop/slophello
+        shell: runuser -u slop -- env HOME=/home/slop bash -euo pipefail {0}
+        run: python3 -B check_toolchain.py .github/workflows/release.yml build/sdk/.github/workflows/ci.yml
       - name: Build, audit ELF and test banner and exit codes
+        working-directory: /home/slop/slophello
+        shell: runuser -u slop -- env HOME=/home/slop bash -euo pipefail {0}
         run: |
           install -m644 slophello.c build/sdk/slophello/slophello.c
           make -C build/sdk -j4 audit-slophello slophello-test
+          sha256sum build/sdk/build/bin/slophello
       - name: Test release with disposable package and repository keys
+        working-directory: /home/slop/slophello
+        shell: runuser -u slop -- env HOME=/home/slop bash -euo pipefail {0}
         run: |
           rustup toolchain install 1.96.0 --profile minimal
           RUSTUP_TOOLCHAIN=1.96.0 make -C build/sdk -j4 "$PWD/build/sdk/build/.audit-spam"
@@ -45,9 +83,10 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: inputs
-          path: build/input/
+          path: /home/slop/slophello/build/input/
           if-no-files-found: error
           retention-days: 1
+  # Signs and publishes the files of the first job. It compiles only the SPAM tool.
   release:
     if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'Slopinux/slophello'
     needs: test

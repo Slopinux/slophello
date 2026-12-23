@@ -15,6 +15,11 @@ make -C build/sdk "$PWD/build/sdk/build/.audit-spam"
 python3 -B test_release.py build/sdk 1.0.1
 ```
 
+CI builds in the container and with the Arch Linux package snapshot of the pinned
+Slopinux commit's own CI (GCC 16.2.1). `check_toolchain.py` fails if the two workflows name
+different ones, so change them together with the pin. Another compiler can give a working
+program with different bytes.
+
 ## Release
 
 Push a new `vMAJOR.MINOR.PATCH` tag on a reviewed `main` commit. CI checks the
@@ -25,7 +30,6 @@ environment's package key. GitHub Release includes the `.slpkg`, the
 digest-named `.slrecipe` and the same source tarball embedded in the recipe.
 Before tagging, ensure the independent `dev` publisher supports paired
 imports and clients can resolve `slopcc` (including its headers and libraries).
-The SDK pin currently refers to Slopinux/slopinux#434 pending review.
 Never reuse a tag or upload repository keys to Actions.
 
 ```sh
