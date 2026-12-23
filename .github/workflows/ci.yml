@@ -1,0 +1,12 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  component:
+    # The full SHA of a commit of Slopinux/slopinux.
+    uses: Slopinux/slopinux/.github/workflows/component.yml@d5f1f34dedf3673bd2f4d7d3e689db1b8ab1cd69
