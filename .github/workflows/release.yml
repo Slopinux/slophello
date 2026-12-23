@@ -43,29 +43,35 @@ jobs:
           ref: ${{ env.SDK }}
           path: build/sdk
           persist-credentials: false
-      # Another user owns the shared workspace, which git and SPAM do not trust.
-      - name: Copy the checkout to a directory root owns
+      # spam package refuses to run as root, and git and SPAM do not trust the shared
+      # workspace, so an ordinary user builds in a copy below its home.
+      - name: Copy the checkout to the home of an ordinary user
         run: |
-          cp -a "$GITHUB_WORKSPACE" /root/slophello
-          chown -R root:root /root/slophello
+          useradd -m -U slop
+          cp -a "$GITHUB_WORKSPACE" /home/slop/slophello
+          chown -R slop:slop /home/slop/slophello
       - if: github.ref_type == 'tag'
         name: Require a version tag on main
-        working-directory: /root/slophello
+        working-directory: /home/slop/slophello
+        shell: runuser -u slop -- env HOME=/home/slop bash -euo pipefail {0}
         run: |
           component='(0|[1-9][0-9]{0,8})'
           [[ "$GITHUB_REF_NAME" =~ ^v$component\.$component\.$component$ ]]
           git merge-base --is-ancestor HEAD origin/main
       - name: Require the container and snapshot of the SDK's CI
-        working-directory: /root/slophello
+        working-directory: /home/slop/slophello
+        shell: runuser -u slop -- env HOME=/home/slop bash -euo pipefail {0}
         run: python3 -B check_toolchain.py .github/workflows/release.yml build/sdk/.github/workflows/ci.yml
       - name: Build, audit ELF and test banner and exit codes
-        working-directory: /root/slophello
+        working-directory: /home/slop/slophello
+        shell: runuser -u slop -- env HOME=/home/slop bash -euo pipefail {0}
         run: |
           install -m644 slophello.c build/sdk/slophello/slophello.c
           make -C build/sdk -j4 audit-slophello slophello-test
           sha256sum build/sdk/build/bin/slophello
       - name: Test release with disposable package and repository keys
-        working-directory: /root/slophello
+        working-directory: /home/slop/slophello
+        shell: runuser -u slop -- env HOME=/home/slop bash -euo pipefail {0}
         run: |
           rustup toolchain install 1.96.0 --profile minimal
           RUSTUP_TOOLCHAIN=1.96.0 make -C build/sdk -j4 "$PWD/build/sdk/build/.audit-spam"
@@ -77,7 +83,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: inputs
-          path: /root/slophello/build/input/
+          path: /home/slop/slophello/build/input/
           if-no-files-found: error
           retention-days: 1
   # Signs and publishes the files of the first job. It compiles only the SPAM tool.
