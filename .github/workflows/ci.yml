@@ -9,4 +9,4 @@ permissions:
 jobs:
   component:
     # The full SHA of a commit of Slopinux/slopinux.
-    uses: Slopinux/slopinux/.github/workflows/component.yml@d5f1f34dedf3673bd2f4d7d3e689db1b8ab1cd69
+    uses: Slopinux/slopinux/.github/workflows/component.yml@9ef32c85064441c183ee57f25fa6d1a2013ba95c
