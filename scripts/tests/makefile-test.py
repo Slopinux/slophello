@@ -1,18 +1,24 @@
 #!/usr/bin/env python3
 """What must not go wrong between a download and a release, in a copy of this checkout.
 
-usage: makefile-test.py BUILD, which has the archive that sdk.lock pins
+usage: makefile-test.py BUILD, where it makes a directory for its files and removes it
+
+The copy pins an archive that is made here from the unpacked sdk/, which make has compared with
+sdk.lock. So the test needs no download and no file in BUILD, which may be any directory.
 
 - A release with another BUILD is refused before it writes anything: the audit would read that
   build and the package would get the program of build/, maybe an older one.
 - An unpacked SDK is refused if sdk.lock has changed since, also if the file has its old time.
 - A download that ends too early is not kept, so the next try works without a cleanup.
+- All of `make check` but this test passes with another BUILD.
 """
+import hashlib
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,13 +51,18 @@ def main(work):
         (checkout / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / name, checkout / name)
     lock = checkout / "sdk.lock"
-    pinned = lock.read_text()
-    archive = pinned.split()[1].rpartition("/")[2]
+    url = lock.read_text().split()[1]
+    archive = url.rpartition("/")[2]
     tools.mkdir()
+    with tarfile.open(work / archive, "w:gz") as made:
+        made.add(ROOT / "sdk", "sdk",
+                 filter=lambda member: None if member.name == "sdk/.unpacked" else member)
+    pinned = f"{hashlib.sha256((work / archive).read_bytes()).hexdigest()} {url}\n"
+    lock.write_text(pinned)
     (tools / "curl").write_text(CURL)
     (tools / "curl").chmod(0o755)
     env = ENV | {"PATH": f"{tools}:{os.environ['PATH']}", "TRIED": str(work / "tried"),
-                 "ARCHIVE": str(BUILD / archive)}
+                 "ARCHIVE": str(work / archive)}
 
     def make(*arguments):
         result = subprocess.run(["make", *arguments], cwd=checkout, env=env, text=True,
@@ -71,6 +82,10 @@ def main(work):
     check(program.read_bytes() == before, "the refused release changed build/")
     for made in ("alt", "release", "previous"):
         check(not (checkout / "build" / made).exists(), f"the refused release wrote build/{made}")
+
+    status, output = make(f"BUILD={checkout}/build/alt", "CHECK_TARGETS=slophello-test", "check")
+    check(status == 0 and "slophello-test: PASS" in output, f"make check with another BUILD: {output}")
+    check(program.read_bytes() == before, "make check with another BUILD changed build/")
 
     times = lock.stat()
     lock.write_text("0" * 64 + pinned[64:])
