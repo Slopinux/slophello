@@ -23,6 +23,11 @@ different bytes.
 
 To use another SDK, change the SHA-256 and the URL in `sdk.lock` and run `make clean`.
 
+The Makefile is the one that all component repositories share. It comes from
+`scripts/component-repository/` in `Slopinux/slopinux`; what only slophello needs is in
+`settings.mk`. There is no version in the files: `make VERSION=1.0.2 release` writes that
+version, and CI takes it from the tag.
+
 ## Release
 
 Push a new `vMAJOR.MINOR.PATCH` tag on a reviewed `main` commit. CI builds and tests that

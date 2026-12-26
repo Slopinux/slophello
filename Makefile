@@ -1,52 +1,66 @@
 # Builds, tests and prepares releases of slophello with the Slopinux SDK that sdk.lock pins.
 #
-#   make             build and audit build/bin/slophello
-#   make check       and run it on this host
-#   make run-tests   boot it as PID 1 in QEMU (KERNEL=... for another kernel)
-#   make release     write the unsigned release VERSION=X.Y.Z to build/release and try it with
-#                    throwaway keys, also as an update from version 0.0.0
-#   make clean       remove build/ and sdk/; needed before another release or SDK
+#   make             build and audit the programs in build/bin
+#   make check       and run the host tests, the static analysis and a second build
+#   make run-tests   boot it in Slopinux in QEMU (KERNEL=... for another kernel)
+#   make release     write the unsigned release to build/release and try it with throwaway
+#                    keys, also as an update from version 0.0.0; VERSION=X.Y.Z must be the
+#                    version that settings.mk names, which is the default. A library's
+#                    release is its source archive, which must give the same library, and a
+#                    package if settings.mk sets RELEASE_PACKAGE
+#   make clean       remove build/, sdk/ and the directories in GENERATED; needed before another
+#                    release or SDK
+#
+# The targets are in sdk/component.mk, and what only slophello needs is in settings.mk.
 
-VERSION ?= 0.0.1
+COMPONENT := slophello
+# Copies that settings.mk makes beside build/ and sdk/. Git ignores them.
+GENERATED :=
 
-.PHONY: all check run-tests release clean
+.PHONY: all clean
 all:
 
-# sdk.lock is one line: the SHA-256 and the URL of the archive. make fetches it if there is
-# no sdk/ and then starts again. tar -m: the times in the archive are 0.
-sdk/sdk.mk: sdk.lock
+# NAME.lock is one line, the SHA-256 and the URL of an archive that holds the directory NAME/:
+# sdk.lock for the SDK, any other for the source of a library. make fetches what is not there
+# and then starts again. tar -m: the times in the archive are 0.
+define FETCH
 	@set -eu; \
-	if [ -e sdk ]; then echo "sdk/ is older than sdk.lock: run make clean" >&2; exit 1; fi; \
-	read -r sum url <sdk.lock; file="build/$${url##*/}"; mkdir -p build; \
+	if [ -e $(@D) ]; then echo "$(@D)/ is older than $<: $(1)" >&2; exit 1; fi; \
+	read -r sum url <$< || [ -n "$$url" ]; file="build/$${url##*/}"; mkdir -p build; \
 	if [ ! -e "$$file" ]; then \
-	    curl --fail --silent --show-error --location --proto '=https' --output "$$file" "$$url"; \
+	    curl --fail --silent --show-error --location --proto '=https' \
+	        --output "$$file.part" "$$url"; \
+	    echo "$$sum  $$file.part" | sha256sum --check --strict --quiet; \
+	    mv "$$file.part" "$$file"; \
 	fi; \
 	echo "$$sum  $$file" | sha256sum --check --strict --quiet; \
 	tar -xzmf "$$file"
+endef
+
+sdk/component.mk: sdk.lock
+	$(call FETCH,run make clean)
+	@cp sdk.lock sdk/.unpacked
+%/vars.mk %/library.mk: %.lock
+	$(call FETCH,delete it and run make again)
+	@$(call CONTENTS,$*) >$*/.unpacked
+
+# An unpacked library must stay what its lock pins, without a changed or a new file. sdk/ has its
+# own list of its files, so there only the lock is compared.
+CONTENTS = { cat $(1).lock; \
+    find $(1) ! -type d ! -path $(1)/.unpacked -exec sha256sum {} + | LC_ALL=C sort; }
+UNPACKED = $(patsubst %/,%,$(wildcard $(patsubst %.lock,%/,$(filter-out sdk.lock,$(wildcard *.lock)))))
 
 ifneq ($(MAKECMDGOALS),clean)
-include sdk/sdk.mk
+$(foreach name,$(UNPACKED),$(if \
+    $(shell $(call CONTENTS,$(name)) | cmp -s - $(name)/.unpacked && echo same),,\
+    $(error $(name)/ is not what $(name).lock pins: delete it and run make again)))
+$(if $(wildcard sdk/.),$(if $(shell cmp -s sdk.lock sdk/.unpacked && echo same),,\
+    $(error sdk/ is not what sdk.lock pins: run make clean)))
+include sdk/component.mk
 endif
 
-# make reads this part when sdk/ is there.
-ifneq ($(BUILD),)
-include slophello/vars.mk
-include slophello/rules.mk
-$(eval $(call BOOT_INIT,slophello,Slopinux slophello: boot ok))
-
-all: $(SLOPHELLO_AUDIT)
-
-check: $(SLOPHELLO_AUDIT)
-	@BUILD="$(BUILD)" scripts/tests/slophello-test.sh
-
-run-tests: boot-test-slophello
-
-FILES := --sources LICENSE slophello/slophello.c --programs bin/slophello=build/bin/slophello
-release: $(SLOPHELLO_AUDIT)
-	@$(PYTHON) sdk/release.py prepare recipe 0.0.0 build/previous $(FILES)
-	@$(PYTHON) sdk/release.py prepare recipe $(VERSION) build/release $(FILES)
-	@$(PYTHON) sdk/release.py try build/release sdk/bin/spam --previous build/previous
-endif
-
+# Some tests leave directories that rm may not empty. The - is for those of another user, into
+# which find may not go: rm then still deletes the rest.
 clean:
-	rm -rf build sdk
+	-[ ! -d build ] || find build -type d ! -perm -u=rwx -exec chmod u+rwx {} \;
+	rm -rf build sdk $(GENERATED)

@@ -1,5 +1,12 @@
 # Rules of slophello. sdk/sdk.mk has the tools, the flags and the library.
 
+ALL_TARGETS   += $(SLOPHELLO_AUDIT)
+CHECK_TARGETS += slophello-test
+
+.PHONY: slophello-test
+slophello-test: $(SLOPHELLO_AUDIT)
+	@BUILD="$(BUILD)" scripts/tests/slophello-test.sh
+
 $(SLOPHELLO_OBJ): slophello/slophello.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-slophello.o.log \

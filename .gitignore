@@ -1,3 +1,4 @@
 /build/
-*.slpkg
 /sdk/
+*.slpkg
+__pycache__/
